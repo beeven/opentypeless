@@ -84,6 +84,12 @@ printf '%s\n' \
   'if [[ "${FAKE_BUNDLED_WAYLAND:-0}" == "1" ]]; then' \
   '  touch squashfs-root/usr/lib/libwayland-client.so.0' \
   'fi' \
+  'if [[ "${FAKE_BUNDLED_LIBC:-0}" == "1" ]]; then' \
+  '  mkdir -p squashfs-root/runtime/compat/usr/lib/x86_64-linux-gnu' \
+  '  printf '\''GLIBC_2.30\n'\'' > squashfs-root/runtime/compat/usr/lib/x86_64-linux-gnu/libc.so.6' \
+  '  touch squashfs-root/runtime/compat/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2' \
+  '  printf '\''APPDIR_LIBC_VERSION=2.35\n'\'' > squashfs-root/AppRun.env' \
+  'fi' \
   > "$fake_appimage"
 chmod 0755 "$fake_appimage"
 
@@ -94,3 +100,13 @@ if FAKE_BUNDLED_WAYLAND=1 \
   echo "AppImage verification accepted a bundled Wayland client." >&2
   exit 1
 fi
+
+if "$repository_root/.github/scripts/verify-appimage-runtime-libraries.sh" \
+  "$fake_appimage" --require-bundled-libc >/dev/null 2>&1; then
+  echo "AppImage verification accepted a missing glibc compatibility runtime." >&2
+  exit 1
+fi
+
+FAKE_BUNDLED_LIBC=1 \
+  "$repository_root/.github/scripts/verify-appimage-runtime-libraries.sh" \
+  "$fake_appimage" --require-bundled-libc

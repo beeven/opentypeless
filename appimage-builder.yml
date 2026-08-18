@@ -1,0 +1,81 @@
+# appimage-builder recipe. Environment variables are supplied by
+# .github/workflows/appimage-glibc-compat.yml.
+version: 1
+
+script:
+  - rm -rf "$TARGET_APPDIR"
+  - mkdir -p "$TARGET_APPDIR"
+  - dpkg-deb --extract "$TAURI_DEB_PATH" "$TARGET_APPDIR"
+
+AppDir:
+  path: ./AppDir
+
+  app_info:
+    id: OpenTypeless
+    name: OpenTypeless
+    icon: opentypeless
+    version: !ENV '${APP_VERSION}'
+    exec: usr/bin/opentypeless
+    exec_args: $@
+
+  # Keep these sources aligned with the Ubuntu 22.04 GitHub runners. In
+  # particular, libc6 and its dynamic loader are intentionally deployed so
+  # AppRun can select the bundled glibc on hosts whose glibc is older than the
+  # application build (including systems with glibc 2.30).
+  apt:
+    arch: !ENV '${DEB_ARCH}'
+    sources:
+      - sourceline: !ENV 'deb [arch=${DEB_ARCH}] ${APT_REPOSITORY_URL} jammy main universe'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+      - sourceline: !ENV 'deb [arch=${DEB_ARCH}] ${APT_REPOSITORY_URL} jammy-updates main universe'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+      - sourceline: !ENV 'deb [arch=${DEB_ARCH}] ${APT_SECURITY_REPOSITORY_URL} jammy-security main universe'
+        key_url: 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x871920D1991BC93C'
+    include:
+      - libc6
+      - libc-bin
+      - libgcc-s1
+      - libstdc++6
+      - libgtk-3-0
+      - libwebkit2gtk-4.1-0
+      - libappindicator3-1
+      - libxdo3
+    exclude:
+      # Loading a bundled Wayland client beside host EGL/GL drivers can cause
+      # an ABI conflict. Keep using the host copy, as the existing Tauri
+      # linuxdeploy packaging does.
+      - libwayland-client0
+
+  files:
+    exclude:
+      - usr/share/doc
+      - usr/share/man
+
+  # appimage-builder 1.1.0 moves x86 loaders into runtime/compat, but its
+  # loader pattern does not include ld-linux-aarch64.so.1. Add the ARM64
+  # loader after AppRun has prepared the compatibility runtime.
+  after_runtime:
+    - |
+      if [[ "$DEB_ARCH" == "arm64" ]]; then
+        loader="$(
+          find "$TARGET_APPDIR" \
+            -path "$TARGET_APPDIR/runtime" -prune -o \
+            \( -type f -o -type l \) \
+            -name 'ld-linux-aarch64.so.1' -print -quit
+        )"
+        if [[ -z "$loader" ]]; then
+          echo "ARM64 glibc loader was not deployed into the AppDir." >&2
+          exit 1
+        fi
+
+        relative_loader="${loader#"$TARGET_APPDIR"/}"
+        compat_loader="$TARGET_APPDIR/runtime/compat/$relative_loader"
+        mkdir -p "$(dirname "$compat_loader")"
+        install -m 0755 "$(readlink -f "$loader")" "$compat_loader"
+      fi
+
+AppImage:
+  arch: !ENV '${APPIMAGE_ARCH}'
+  file_name: !ENV '${APPIMAGE_OUTPUT}'
+  update-information: None
+  sign-key: None
