@@ -39,6 +39,7 @@ AppDir:
       - libgtk-3-0
       - libwebkit2gtk-4.1-0
       - libappindicator3-1
+      - libxdo3
     exclude:
       # Loading a bundled Wayland client beside host EGL/GL drivers can cause
       # an ABI conflict. Keep using the host copy, as the existing Tauri
