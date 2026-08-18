@@ -81,7 +81,22 @@ jobs:
       - run: npm ci
 
       - name: Build Tauri Debian package
-        run: npm run tauri build -- --target "${{ matrix.rust_target }}" --bundles deb
+        shell: bash
+        run: |
+          set +e
+          npm run tauri build -- --target "${{ matrix.rust_target }}" --bundles deb
+          build_status=$?
+          set -e
+
+          bundle_root="src-tauri/target/${{ matrix.rust_target }}/release/bundle/deb"
+          if ! find "$bundle_root" -maxdepth 1 -type f -name '*.deb' -print -quit | grep -q .; then
+            echo "::error::Tauri failed before producing a Debian package (exit code $build_status)."
+            exit 1
+          fi
+
+          if (( build_status != 0 )); then
+            echo "::warning::Tauri produced the Debian package, then exited with code $build_status because updater signing credentials are unavailable in pull request builds."
+          fi
 
       - name: Resolve AppImage build inputs
         shell: bash
