@@ -50,6 +50,29 @@ AppDir:
       - usr/share/doc
       - usr/share/man
 
+  # appimage-builder 1.1.0 moves x86 loaders into runtime/compat, but its
+  # loader pattern does not include ld-linux-aarch64.so.1. Add the ARM64
+  # loader after AppRun has prepared the compatibility runtime.
+  after_runtime:
+    - |
+      if [[ "$DEB_ARCH" == "arm64" ]]; then
+        loader="$(
+          find "$TARGET_APPDIR" \
+            -path "$TARGET_APPDIR/runtime" -prune -o \
+            \( -type f -o -type l \) \
+            -name 'ld-linux-aarch64.so.1' -print -quit
+        )"
+        if [[ -z "$loader" ]]; then
+          echo "ARM64 glibc loader was not deployed into the AppDir." >&2
+          exit 1
+        fi
+
+        relative_loader="${loader#"$TARGET_APPDIR"/}"
+        compat_loader="$TARGET_APPDIR/runtime/compat/$relative_loader"
+        mkdir -p "$(dirname "$compat_loader")"
+        install -m 0755 "$(readlink -f "$loader")" "$compat_loader"
+      fi
+
 AppImage:
   arch: !ENV '${APPIMAGE_ARCH}'
   file_name: !ENV '${APPIMAGE_OUTPUT}'
