@@ -1,0 +1,116 @@
+name: AppImage glibc compatibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - appimage-builder.yml
+      - .github/workflows/appimage-glibc-compat.yml
+      - .github/scripts/verify-appimage-runtime-libraries.sh
+      - src-tauri/**
+      - package.json
+      - package-lock.json
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.appimage_arch }} with bundled glibc
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            rust_target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+            appimage_arch: x86_64
+            apt_repository_url: https://archive.ubuntu.com/ubuntu
+            apt_security_repository_url: https://security.ubuntu.com/ubuntu
+          - runner: ubuntu-22.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+            appimage_arch: aarch64
+            apt_repository_url: https://ports.ubuntu.com/ubuntu-ports
+            apt_security_repository_url: https://ports.ubuntu.com/ubuntu-ports
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - uses: swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux and AppImage build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            appstream \
+            cmake \
+            desktop-file-utils \
+            fakeroot \
+            libappindicator3-dev \
+            libasound2-dev \
+            libfuse2 \
+            libgdk-pixbuf2.0-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf \
+            python3-pip \
+            python3-setuptools \
+            strace
+
+      - name: Install appimage-builder
+        run: |
+          python3 -m pip install --user --disable-pip-version-check appimage-builder==1.1.0
+          echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
+
+      - run: npm ci
+
+      - name: Build Tauri Debian package
+        run: npm run tauri build -- --target "${{ matrix.rust_target }}" --bundles deb
+
+      - name: Resolve AppImage build inputs
+        shell: bash
+        run: |
+          bundle_root="src-tauri/target/${{ matrix.rust_target }}/release/bundle"
+          deb_path="$(find "$bundle_root/deb" -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          if [[ -z "$deb_path" ]]; then
+            echo "::error::Tauri did not produce a Debian package in $bundle_root/deb."
+            exit 1
+          fi
+
+          version="$(node -p "require('./package.json').version")"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "TAURI_DEB_PATH=$(realpath "$deb_path")" >> "$GITHUB_ENV"
+          echo "APPIMAGE_OUTPUT=OpenTypeless_${version}_${{ matrix.deb_arch }}.AppImage" >> "$GITHUB_ENV"
+
+      - name: Build AppImage with bundled glibc
+        env:
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+          APT_REPOSITORY_URL: ${{ matrix.apt_repository_url }}
+          APT_SECURITY_REPOSITORY_URL: ${{ matrix.apt_security_repository_url }}
+        run: appimage-builder --recipe appimage-builder.yml --skip-test
+
+      - name: Verify bundled glibc runtime
+        run: ./.github/scripts/verify-appimage-runtime-libraries.sh "$APPIMAGE_OUTPUT" --require-bundled-libc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenTypeless-AppImage-${{ matrix.appimage_arch }}-glibc
+          path: ${{ env.APPIMAGE_OUTPUT }}
+          if-no-files-found: error
